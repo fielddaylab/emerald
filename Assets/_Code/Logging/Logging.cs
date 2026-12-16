@@ -310,8 +310,11 @@ public class Logging : MonoBehaviour
         }
 
         // OGD 1.0: game_segment carries the mission identity that analysis groups on.
-        // Kept to a single short scalar — see the card's measurement for why player_history
-        // was dropped from this game's plan (it is per-request and broke the 20% gate here).
+        // player_history stays unsent, and NOT for cost reasons: this game has no
+        // persistence (no PlayerPrefs, no save file) and never calls SetUserId, so the
+        // planned {sessions, missions_done} counters could only ever report 1 and a
+        // within-run count that game_state.missionId and the checkpoint events already
+        // give. See README.md.
         using(var seg = logger.OpenGameSegment()) {
             seg.Param("mission", missionId);
         }
@@ -346,8 +349,11 @@ public class Logging : MonoBehaviour
         }
 
         // OGD 1.0: game_segment carries the mission identity that analysis groups on.
-        // Kept to a single short scalar — see the card's measurement for why player_history
-        // was dropped from this game's plan (it is per-request and broke the 20% gate here).
+        // player_history stays unsent, and NOT for cost reasons: this game has no
+        // persistence (no PlayerPrefs, no save file) and never calls SetUserId, so the
+        // planned {sessions, missions_done} counters could only ever report 1 and a
+        // within-run count that game_state.missionId and the checkpoint events already
+        // give. See README.md.
         using(var seg = logger.OpenGameSegment()) {
             seg.Param("mission", missionId);
         }

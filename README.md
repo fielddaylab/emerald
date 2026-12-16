@@ -56,13 +56,47 @@ module and are not set by this game.
 | `event_data` | call site | per-event parameters, unchanged |
 | `game_state` | `OpenGameState()` | `missionId`, `scene` |
 | `game_segment` | `OpenGameSegment()` | **new** — `mission` |
-| `player_id` / `instance_id` | `userCode` | per request |
+| `player_id` / `instance_id` | — | **unset**: `SetUserId()` is never called (see below) |
 
-`player_history` is intentionally **not** sent by this game. Under schema 1.0 it rides the upload
-header once per request (not per event), and because this game's `game_state` is only two short
-scalars, repeating it at the logger's 0.2 s flush cadence pushed the measured payload increase to
-+25.55% — over the project's +20% budget. Dropping it brings the increase to +17.10% worst-case.
-Cross-session progression is still recoverable by grouping on `player_id`.
+`player_history` is **not** sent by this game, and after re-examining the code the original reason
+has been replaced by a stronger one.
+
+The enrichment round dropped it on cost: under schema 1.0 it rides the upload header once per
+request (not per event), and because this game's `game_state` is only two short scalars, repeating
+it at the logger's 0.2 s flush cadence measured +25.55% against the +20% budget in force at the
+time. When David relaxed that budget on 2026-12-16 ("add whatever fields are needed to get a good
+log"), this field was revisited — and the honest answer is that **there is nothing truthful to put
+in it.**
+
+The planned payload was `{sessions, missions_done}`, i.e. cumulative counters across visits. This
+game cannot produce either:
+
+- **There is no persistence of any kind.** No `PlayerPrefs`, no save file, nothing written to
+  `Application.persistentDataPath`. The state classes under `_Code/System/State/` implement
+  `ISerializedObject` but are only ever held in memory; nothing serialises them to disk. A fresh
+  run therefore starts with no knowledge of any previous run.
+- **There is no player identity.** `Logging.cs` declares `userCode` but never reads it, and
+  `SetUserId()` is never called anywhere in the game, so `player_id` and `instance_id` go out
+  unset. The claim in the previous version of this section — that cross-session progression stays
+  recoverable "by grouping on `player_id`" — was simply wrong.
+
+So `sessions` could only ever be `1` and `missions_done` only the count reached within the current
+run, which `game_state.missionId` and the `checkpoint` events already describe. Sending it would
+pay roughly +8% of the session payload to assert a constant, which is the same mistake as
+bacteria's `game_configuration` (a build-time constant identical in every row) and pennycookvr's
+`day` / `margo_mode` (already carried in `game_state`). Those stay dropped because they are
+**redundant**, not because they were expensive — and this is now a case of the same kind, so it
+stays dropped too.
+
+Worth noting as a real gap rather than hiding it: cross-session progression for this game is
+currently **not** measurable at all. Making it so needs a player id and some persistence, which is
+a product decision and a separate piece of work, not a logging tweak. Filed as a note on the
+Planka card.
+
+A second observation from the same pass, left alone deliberately: `missionId` is written to
+`game_state` *and* `mission` to `game_segment` on every event, so the mission identity is paid
+twice. Removing one would be a behaviour change to logging that the migration PR deliberately
+scoped out, so it is recorded here and on the card rather than changed inside this PR.
 
 ### `event_id` mapping
 
