@@ -77,6 +77,83 @@ public class Logging : MonoBehaviour
 		close_inspect
 	}
 
+	#region OGD 1.0 event codes
+
+	/// <summary>
+	/// Maps each of this game's event categories to its code in the OpenGameData event standard
+	/// (OGD Event Standard Schema 1.0). Codes come from the generated catalog shipped with
+	/// com.fieldday.opengamedata-unity (OGD.OGDEvents); none are invented here.
+	///
+	/// Under schema 1.0 every event already carries an event_id — the logger defaults it to 9999,
+	/// the standard's "logged without an event id" code. Supplying a real code is therefore a
+	/// 4-digit-for-4-digit swap and costs ZERO additional bytes on the wire.
+	///
+	/// Categories with no honest match in the catalog are deliberately left out and fall back to
+	/// 9999; see the card for the list and the reasoning.
+	/// </summary>
+	static private int EventCode(eventCategories category) {
+		switch (category) {
+			// Meta / application + session lifecycle (1000 block)
+			case eventCategories.scene_load:
+				return OGDEvents.Meta.LoadingApplicationTransitions.StartApplicationTransition;
+
+			// Segmentation (3000 block) — mission/quest progress
+			case eventCategories.checkpoint:
+				return OGDEvents.Segmentation.NonExclusiveSegments.EndSegmentQuestObjective;
+			case eventCategories.evidence_board_complete:
+				return OGDEvents.Segmentation.NonExclusiveSegments.EndSegmentQuestObjective;
+			case eventCategories.dive_start:
+				return OGDEvents.Segmentation.ExclusiveTopologicalSegments.StartSegmentLevel;
+			case eventCategories.dive_exit:
+				return OGDEvents.Segmentation.ExclusiveTopologicalSegments.EndSegmentLevel;
+			case eventCategories.dive_moveto_location:
+				return OGDEvents.Segmentation.SpatialRegions.EnterRegion;
+			case eventCategories.dive_moveto_ascend:
+				return OGDEvents.Segmentation.SpatialRegions.ExitRegion;
+
+			// Narrative / dialog (2000 block)
+			case eventCategories.conversation_click:
+				return OGDEvents.NarrativeCommunication.Dialog.AdvanceDialog;
+			case eventCategories.view_dialog:
+				return OGDEvents.NarrativeCommunication.Dialog.StartDialog;
+			case eventCategories.view_cutscene:
+				return OGDEvents.NarrativeCommunication.Narration.StartNarration;
+
+			// Player actions (4000 block)
+			case eventCategories.evidence_board_click:
+				return OGDEvents.PlayerAction.PuzzleConstructedResponse.PlaceObjectValid;
+			case eventCategories.dive_photo_click:
+				return OGDEvents.PlayerAction.PointAndClick.UseObject;
+			case eventCategories.dive_activate_camera:
+				return OGDEvents.PlayerAction.PointAndClick.ActivateObject;
+			case eventCategories.open_evidence_board:
+			case eventCategories.open_office:
+			case eventCategories.open_map:
+			case eventCategories.dive_journal_click:
+				return OGDEvents.PlayerAction.InterfaceStructuralNavigation.OpenInterface;
+			case eventCategories.close_inspect:
+				return OGDEvents.PlayerAction.InterfaceStructuralNavigation.CloseInterface;
+
+			// System actions (7000 block)
+			case eventCategories.new_evidence:
+				return OGDEvents.PlayerAction.ResourceManagement.Collect;
+			case eventCategories.unlock_location:
+				return OGDEvents.SystemAction.InformationVisibility.RevealInformation;
+			case eventCategories.sonar_start:
+				return OGDEvents.SystemAction.SimulationExecution.StartSimulation;
+			case eventCategories.sonar_percentage_update:
+				return OGDEvents.SystemAction.EntityResourceChanges.UpdateCounter;
+			case eventCategories.sonar_complete:
+				return OGDEvents.SystemAction.SimulationExecution.TerminateSimulation;
+
+			default:
+				// 9999 = the standard's code for an event logged without an event id.
+				return 9999;
+		}
+	}
+
+	#endregion // OGD 1.0 event codes
+
 	#region EventData
 
 	public struct EventData {
@@ -232,6 +309,13 @@ public class Logging : MonoBehaviour
             gs.Param("scene", SceneManager.GetActiveScene().name);
         }
 
+        // OGD 1.0: game_segment carries the mission identity that analysis groups on.
+        // Kept to a single short scalar — see the card's measurement for why player_history
+        // was dropped from this game's plan (it is per-request and broke the 20% gate here).
+        using(var seg = logger.OpenGameSegment()) {
+            seg.Param("mission", missionId);
+        }
+
 		string scene = sceneId;
 
 		long elapsedTicks = DateTime.Now.Ticks - startDT.Ticks;
@@ -241,7 +325,7 @@ public class Logging : MonoBehaviour
 			elapsedTime.Hours, elapsedTime.Minutes, elapsedTime.Seconds,
 			elapsedTime.Milliseconds / 10);
 
-        using(var es = logger.NewEvent("scene_load")) {
+        using(var es = logger.NewEvent(EventCode(eventCategories.scene_load), "scene_load")) {
             es.Param("scene", scene);
             es.Param("timestamp", timestamp);
         }
@@ -261,7 +345,14 @@ public class Logging : MonoBehaviour
             gs.Param("scene", SceneManager.GetActiveScene().name);
         }
 
-        using(var es = logger.NewEvent("checkpoint")) {
+        // OGD 1.0: game_segment carries the mission identity that analysis groups on.
+        // Kept to a single short scalar — see the card's measurement for why player_history
+        // was dropped from this game's plan (it is per-request and broke the 20% gate here).
+        using(var seg = logger.OpenGameSegment()) {
+            seg.Param("mission", missionId);
+        }
+
+        using(var es = logger.NewEvent(EventCode(eventCategories.checkpoint), "checkpoint")) {
             es.Param("status", statusStr);
         }
 	}
@@ -309,7 +400,7 @@ public class Logging : MonoBehaviour
 			index++;
 		}
 
-		using(var es = logger.NewEvent("evidence_board_click")) {
+		using(var es = logger.NewEvent(EventCode(eventCategories.evidence_board_click), "evidence_board_click")) {
             es.Param("evidenceType", factType);
             es.Param("factOrigin", factOriginStr);
             es.Param("factTarget", factTargetStr);
@@ -335,7 +426,7 @@ public class Logging : MonoBehaviour
 		var evidenceData = GameDb.GetEvidenceData(id);
 		string evidenceId = evidenceData.name;
 
-		using(var es = logger.NewEvent("new_evidence")) {
+		using(var es = logger.NewEvent(EventCode(eventCategories.new_evidence), "new_evidence")) {
             es.Param("actor", evidenceActor);
             es.Param("evidence_id", evidenceId);
         }
@@ -352,7 +443,7 @@ public class Logging : MonoBehaviour
 		string accurate = isAccurate.ToString();
 		string location = diveNodeId;
 
-        using(var es = logger.NewEvent("dive_photo_click")) {
+        using(var es = logger.NewEvent(EventCode(eventCategories.dive_photo_click), "dive_photo_click")) {
             es.Param("dive_node_id", location);
             es.Param("accurate", isAccurate);
         }
@@ -380,7 +471,7 @@ public class Logging : MonoBehaviour
 
 	// Mission, Tasks, Action, Actor
 	private void LogDiveJournalClick(string clickAction, string actor) {
-		using(var es = logger.NewEvent("dive_journal_click")) {
+		using(var es = logger.NewEvent(EventCode(eventCategories.dive_journal_click), "dive_journal_click")) {
             es.Param("tasks", diveTasksStr);
             es.Param("clickAction", clickAction);
             es.Param("actor", actor);
@@ -403,7 +494,7 @@ public class Logging : MonoBehaviour
 	private void LogSonarProgress(float updateProgress) {
         string percent = ((int) (updateProgress * 100)).ToStringLookup();
 
-        using(var es = logger.NewEvent("sonar_percentage_update")) {
+        using(var es = logger.NewEvent(EventCode(eventCategories.sonar_percentage_update), "sonar_percentage_update")) {
             es.Param("percentage", percent);
         }
     }
@@ -429,7 +520,7 @@ public class Logging : MonoBehaviour
 			currClickType = EventData.ClickType.Unknown;
 		}
 
-        using(var es = logger.NewEvent("conversation_click")) {
+        using(var es = logger.NewEvent(EventCode(eventCategories.conversation_click), "conversation_click")) {
             es.Param("clickType", clickTypeStr);
             es.Param("character", nodeContact);
             es.Param("clickAction", clickActionStr);
@@ -441,7 +532,7 @@ public class Logging : MonoBehaviour
 	}
 
 	private void LogDialog(ScriptNode node) {
-		using(var es = logger.NewEvent("view_dialog")) {
+		using(var es = logger.NewEvent(EventCode(eventCategories.view_dialog), "view_dialog")) {
             es.Param("dialog_id", node.FullName);
         }
     }
@@ -452,7 +543,7 @@ public class Logging : MonoBehaviour
 
 	// Mission, Scene, ItemID
 	private void LogCloseInspect(string itemId) {
-		using(var es = logger.NewEvent("close_inspect")) {
+		using(var es = logger.NewEvent(EventCode(eventCategories.close_inspect), "close_inspect")) {
             es.Param("itemId", itemId);
         }
 	}
@@ -464,7 +555,7 @@ public class Logging : MonoBehaviour
 	private void RegisterGenericLogEvent(StringHash32 eventId, eventCategories category, string logEvent, Action stateMod = null) {
         GameMgr.Events.Register(eventId, () => {
 
-            logger.Log(logEvent, "{}");
+            logger.Log(EventCode(category), logEvent, "{}");
             
             if (stateMod != null) {
                 stateMod();
@@ -476,7 +567,7 @@ public class Logging : MonoBehaviour
         GameMgr.Events.Register<T>(eventId, (arg) => {
             string argAsString = arg == null ? "" : arg.ToString();
 
-            using(var es = logger.NewEvent(logEvent)) {
+            using(var es = logger.NewEvent(EventCode(category), logEvent)) {
                 es.Param(fieldName, argAsString);
             }
 
@@ -489,7 +580,7 @@ public class Logging : MonoBehaviour
     private void RegisterDiveSiteLogEvent(StringHash32 eventId, eventCategories category, string logEvent, Action stateMod = null) {
         GameMgr.Events.Register(eventId, () => {
             
-            using(var es = logger.NewEvent(logEvent)) {
+            using(var es = logger.NewEvent(EventCode(category), logEvent)) {
                 es.Param("dive_node_id", diveNodeId);
             }
 
@@ -503,7 +594,7 @@ public class Logging : MonoBehaviour
         GameMgr.Events.Register<T>(eventId, (arg) => {
             string argAsString = arg == null ? "" : arg.ToString();
 
-            using(var es = logger.NewEvent(logEvent)) {
+            using(var es = logger.NewEvent(EventCode(category), logEvent)) {
                 es.Param("dive_node_id", diveNodeId);
                 es.Param(fieldName, argAsString);
             }
